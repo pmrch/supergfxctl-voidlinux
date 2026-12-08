@@ -9,8 +9,8 @@ use crate::config_old::{GfxConfig300, GfxConfig405, GfxConfig500};
 use crate::error::GfxError;
 use crate::pci_device::{DiscreetGpu, GfxMode, HotplugType};
 use crate::{
-    CONFIG_NVIDIA_VKICD, MODPROBE_INTEGRATED, MODPROBE_NVIDIA_BASE, MODPROBE_NVIDIA_DRM_MODESET_ON,
-    MODPROBE_PATH, MODPROBE_VFIO, MODPROBE_NVIDIA_EC_BKLT
+    CONFIG_NVIDIA_VKICD, MODPROBE_INTEGRATED, MODPROBE_NVIDIA_BASE, MODPROBE_NVIDIA_DRM_MODESET_ON, MODPROBE_NVIDIA_EC_BKLT,
+    MODPROBE_PATH, MODPROBE_VFIO,
 };
 
 /// Cleaned config for passing over dbus only
@@ -134,8 +134,7 @@ impl GfxConfig {
             if l == 0 {
                 warn!("File is empty {}", self.config_path);
             } else {
-                let mut x: Self = serde_json::from_str(&buf)
-                    .unwrap_or_else(|_| panic!("Could not deserialise {}", self.config_path));
+                let mut x: Self = serde_json::from_str(&buf).unwrap_or_else(|_| panic!("Could not deserialise {}", self.config_path));
                 // copy over serde skipped values
                 x.tmp_mode = self.tmp_mode;
                 *self = x;
@@ -174,23 +173,14 @@ pub(crate) fn check_vulkan_icd(mode: GfxMode) -> Result<(), GfxError> {
     info!("check_vulkan_icd: checking for Vulkan ICD profiles...");
     if mode == GfxMode::Vfio || mode == GfxMode::Integrated {
         if std::path::Path::new(CONFIG_NVIDIA_VKICD).exists() {
-            info!(
-                "check_vulkan_icd: moving {} to {}",
-                CONFIG_NVIDIA_VKICD,
-                inactive_nv_icd.clone()
-            );
+            info!("check_vulkan_icd: moving {} to {}", CONFIG_NVIDIA_VKICD, inactive_nv_icd.clone());
             std::fs::rename(CONFIG_NVIDIA_VKICD, inactive_nv_icd)
                 .map_err(|err| GfxError::Write(CONFIG_NVIDIA_VKICD.to_owned(), err))?;
         }
     } else if std::path::Path::new(&inactive_nv_icd).exists() {
-        info!(
-            "check_vulkan_icd: moving {} to {}",
-            inactive_nv_icd.clone(),
-            CONFIG_NVIDIA_VKICD
-        );
+        info!("check_vulkan_icd: moving {} to {}", inactive_nv_icd.clone(), CONFIG_NVIDIA_VKICD);
         // nvidia icd must be applied
-        std::fs::rename(inactive_nv_icd.clone(), CONFIG_NVIDIA_VKICD)
-            .map_err(|err| GfxError::Write(inactive_nv_icd, err))?;
+        std::fs::rename(inactive_nv_icd.clone(), CONFIG_NVIDIA_VKICD).map_err(|err| GfxError::Write(inactive_nv_icd, err))?;
     }
     Ok(())
 }
@@ -211,7 +201,7 @@ pub(crate) fn create_modprobe_conf(mode: GfxMode, device: &DiscreetGpu) -> Resul
         GfxMode::Integrated => {
             let mut base = MODPROBE_INTEGRATED.to_vec();
             base.append(&mut MODPROBE_NVIDIA_DRM_MODESET_ON.to_vec());
-            base.append(&mut MODPROBE_NVIDIA_EC_BKLT.to_vec()); // only 
+            base.append(&mut MODPROBE_NVIDIA_EC_BKLT.to_vec()); // only
             base
         }
         GfxMode::None | GfxMode::AsusMuxDgpu => vec![],

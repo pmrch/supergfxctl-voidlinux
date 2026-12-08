@@ -1,19 +1,21 @@
-use std::{env, sync::Arc, time::Duration};
+use std::env;
+use std::sync::Arc;
+use std::time::Duration;
 
-use futures_util::{lock::Mutex, StreamExt};
+use futures_util::lock::Mutex;
+use futures_util::StreamExt;
 use log::{error, info, trace};
 use logind_zbus::manager::ManagerProxy;
-use supergfxctl::{
-    config::GfxConfig,
-    controller::CtrlGraphics,
-    error::GfxError,
-    pci_device::{DiscreetGpu, GfxMode, GfxPower, HotplugType},
-    special_asus::{asus_dgpu_disable_exists, asus_dgpu_set_disabled},
-    CONFIG_PATH, DBUS_DEST_NAME, DBUS_IFACE_PATH, VERSION,
-};
+use supergfxctl::config::GfxConfig;
+use supergfxctl::controller::CtrlGraphics;
+use supergfxctl::error::GfxError;
+use supergfxctl::pci_device::{DiscreetGpu, GfxMode, GfxPower, HotplugType};
+use supergfxctl::special_asus::{asus_dgpu_disable_exists, asus_dgpu_set_disabled};
+use supergfxctl::{CONFIG_PATH, DBUS_DEST_NAME, DBUS_IFACE_PATH, VERSION};
 use tokio::time::sleep;
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::ObjectPath;
 use zbus::Connection;
-use zbus::{object_server::SignalEmitter, zvariant::ObjectPath};
 
 #[tokio::main]
 async fn main() -> Result<(), GfxError> {
@@ -32,9 +34,7 @@ async fn main() -> Result<(), GfxError> {
 
     if !is_service {
         println!("supergfxd schould be only run from the right systemd service");
-        println!(
-            "do not run in your terminal, if you need an logs please use journalctl -b -u supergfxd"
-        );
+        println!("do not run in your terminal, if you need an logs please use journalctl -b -u supergfxd");
         println!("supergfxd will now exit");
         return Ok(());
     }
@@ -61,14 +61,10 @@ async fn start_daemon() -> Result<(), GfxError> {
     // Graphics switching requires some checks on boot specifically for g-sync capable laptops
     match CtrlGraphics::new(config.clone()) {
         Ok(mut ctrl) => {
-            ctrl.reload()
-                .await
-                .unwrap_or_else(|err| error!("Gfx controller: {}", err));
+            ctrl.reload().await.unwrap_or_else(|err| error!("Gfx controller: {}", err));
 
             let signal_context = SignalEmitter::new(&connection, DBUS_IFACE_PATH)?;
-            start_notify_status(ctrl.dgpu_arc_clone(), signal_context)
-                .await
-                .ok();
+            start_notify_status(ctrl.dgpu_arc_clone(), signal_context).await.ok();
 
             connection
                 .object_server()
@@ -93,10 +89,7 @@ async fn start_daemon() -> Result<(), GfxError> {
     }
 }
 
-async fn start_notify_status(
-    dgpu: Arc<Mutex<DiscreetGpu>>,
-    signal_ctxt: SignalEmitter<'static>,
-) -> Result<(), GfxError> {
+async fn start_notify_status(dgpu: Arc<Mutex<DiscreetGpu>>, signal_ctxt: SignalEmitter<'static>) -> Result<(), GfxError> {
     tokio::spawn(async move {
         let mut last_status = GfxPower::Unknown;
         loop {
@@ -121,9 +114,7 @@ async fn start_notify_status(
 }
 
 async fn start_logind_tasks(config: Arc<Mutex<GfxConfig>>) {
-    let connection = Connection::system()
-        .await
-        .expect("Controller could not create dbus connection");
+    let connection = Connection::system().await.expect("Controller could not create dbus connection");
 
     let manager = ManagerProxy::new(&connection)
         .await
@@ -136,14 +127,10 @@ async fn start_logind_tasks(config: Arc<Mutex<GfxConfig>>) {
                     if !args.start() {
                         // on_wake();
                         let config = config.lock().await;
-                        if config.mode == GfxMode::Integrated
-                            && config.hotplug_type == HotplugType::Asus
-                            && asus_dgpu_disable_exists()
+                        if config.mode == GfxMode::Integrated && config.hotplug_type == HotplugType::Asus && asus_dgpu_disable_exists()
                         {
                             info!("logind task: Waking from suspend, setting dgpu_disable");
-                            asus_dgpu_set_disabled(true)
-                                .map_err(|e| error!("logind task: {e}"))
-                                .ok();
+                            asus_dgpu_set_disabled(true).map_err(|e| error!("logind task: {e}")).ok();
                         }
                     }
                 }

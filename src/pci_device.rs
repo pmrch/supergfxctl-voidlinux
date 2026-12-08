@@ -1,19 +1,14 @@
 use log::{debug, info, trace, warn};
 use std::fmt::Display;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, write, OpenOptions};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::Command;
 use std::str::FromStr;
-use std::{fs::write, path::PathBuf};
 
 use crate::error::GfxError;
-use crate::special_asus::{
-    asus_dgpu_disable_exists, asus_dgpu_disabled, asus_gpu_mux_exists, asus_gpu_mux_mode,
-    AsusGpuMuxMode,
-};
-use crate::{
-    do_driver_action, find_connected_displays, find_slot_power, DriverAction, NVIDIA_DRIVERS,
-};
+use crate::special_asus::{asus_dgpu_disable_exists, asus_dgpu_disabled, asus_gpu_mux_exists, asus_gpu_mux_mode, AsusGpuMuxMode};
+use crate::{do_driver_action, find_connected_displays, find_slot_power, DriverAction, NVIDIA_DRIVERS};
 
 use serde_derive::{Deserialize, Serialize};
 use zbus::zvariant::Type;
@@ -208,14 +203,7 @@ fn lscpi(vendor_device: &str) -> Result<String, GfxError> {
 }
 
 pub fn lscpi_dgpu_check(label: &str) -> bool {
-    for pat in [
-        "Radeon RX",
-        "AMD/ATI",
-        "GeForce",
-        "Geforce",
-        "Quadro",
-        "T1200",
-    ] {
+    for pat in ["Radeon RX", "AMD/ATI", "GeForce", "Geforce", "Quadro", "T1200"] {
         if label.contains(pat) {
             return true;
         }
@@ -312,27 +300,16 @@ impl Device {
                             // The returned displays array may be empty if no displays are connected
                             // to the GPU at all. Since eDP-1 is *always* connected this means we
                             // can assume that the checked device is not iGPU
-                            let displays =
-                                find_connected_displays(device.syspath()).unwrap_or_default();
+                            let displays = find_connected_displays(device.syspath()).unwrap_or_default();
                             // eDP-1 is the internal panel connection which is so far always on iGPU
                             if !displays.contains(&"eDP-1".to_string()) {
-                                info!(
-                                    "Matched dGPU {id} at {:?} by checking display connections",
-                                    device.sysname()
-                                );
-                                dgpu = class.starts_with("30")
-                                    && (id.starts_with("10DE") || id.starts_with("1002"));
+                                info!("Matched dGPU {id} at {:?} by checking display connections", device.sysname());
+                                dgpu = class.starts_with("30") && (id.starts_with("10DE") || id.starts_with("1002"));
                             } else {
-                                info!(
-                                    "Device {id} at {:?} appears to be the iGPU",
-                                    device.sysname()
-                                );
+                                info!("Device {id} at {:?} appears to be the iGPU", device.sysname());
                             }
                             if !dgpu && id.starts_with("1002") {
-                                debug!(
-                                    "Found dGPU Device {id} without boot_vga attribute at {:?}",
-                                    device.sysname()
-                                );
+                                debug!("Found dGPU Device {id} without boot_vga attribute at {:?}", device.sysname());
                                 // Sometimes AMD iGPU doesn't get a boot_vga attribute even in Hybrid mode
                                 // Fallback to the following method for telling iGPU apart from dGPU:
                                 // https://github.com/fastfetch-cli/fastfetch/blob/fed2c87f67de43e3672d1a4a7767d59e7ff22ba2/src/detection/gpu/gpu_linux.c#L148
@@ -354,17 +331,16 @@ impl Device {
                                 }
                             }
                             if !dgpu {
-                                if let Some(label) = device.property_value("ID_MODEL_FROM_DATABASE")
-                                {
-                                    debug!(
-                                    "Found ID_MODEL_FROM_DATABASE property {id} at {:?} : {label:?}",
-                                    device.sysname()
-                                );
+                                if let Some(label) = device.property_value("ID_MODEL_FROM_DATABASE") {
+                                    debug!("Found ID_MODEL_FROM_DATABASE property {id} at {:?} : {label:?}", device.sysname());
                                     lscpi_dgpu_check(&label.to_string_lossy())
                                 } else {
                                     // last resort - this is typically only required if ID_MODEL_FROM_DATABASE is
                                     // missing due to dgpu_disable being on at boot
-                                    debug!("Didn't find dGPU with standard methods, using last resort for id:{id} at {:?}", device.sysname());
+                                    debug!(
+                                        "Didn't find dGPU with standard methods, using last resort for id:{id} at {:?}",
+                                        device.sysname()
+                                    );
                                     lscpi_dgpu_check(&lscpi(&id)?)
                                 };
                             }
@@ -377,14 +353,9 @@ impl Device {
                                         Ok(slot) => hotplug_path = Some(slot),
                                         Err(e) => {
                                             if let Ok(c) = asus_gpu_mux_mode() {
-                                                debug!(
-                                                    "Laptop is in dGPU MUX mode? {}",
-                                                    c == AsusGpuMuxMode::Discreet
-                                                );
+                                                debug!("Laptop is in dGPU MUX mode? {}", c == AsusGpuMuxMode::Discreet);
                                             } else {
-                                                debug!(
-                                                    "Laptop does not have a hotplug dgpu: {e:?}"
-                                                );
+                                                debug!("Laptop does not have a hotplug dgpu: {e:?}");
                                             }
                                         }
                                     }
@@ -426,8 +397,7 @@ impl Device {
             .open(&path)
             .map_err(|e| GfxError::from_io(e, path.clone()))?;
         trace!("read_file: {file:?}");
-        file.read_to_string(&mut data)
-            .map_err(|e| GfxError::from_io(e, path))?;
+        file.read_to_string(&mut data).map_err(|e| GfxError::from_io(e, path))?;
 
         Ok(data)
     }
@@ -440,8 +410,7 @@ impl Device {
             .open(&path)
             .map_err(|e| GfxError::from_io(e, path.clone()))?;
         trace!("write_file: {file:?}");
-        file.write_all(data.as_ref())
-            .map_err(|e| GfxError::from_io(e, path))?;
+        file.write_all(data.as_ref()).map_err(|e| GfxError::from_io(e, path))?;
 
         Ok(())
     }
@@ -481,10 +450,7 @@ impl Device {
                 return Self::write_file(path, self.name.as_bytes());
             }
         }
-        info!(
-            "unbind path {:?} did not exist, driver unloaded?",
-            self.dev_path
-        );
+        info!("unbind path {:?} did not exist, driver unloaded?", self.dev_path);
         Ok(())
     }
 
@@ -494,10 +460,7 @@ impl Device {
             path.push("remove");
             return Self::write_file(path, "1".as_bytes());
         }
-        info!(
-            "remove path {:?} did not exist, device removed already?",
-            self.dev_path
-        );
+        info!("remove path {:?} did not exist, device removed already?", self.dev_path);
         Ok(())
     }
 }
@@ -628,9 +591,7 @@ impl DiscreetGpu {
             }
         }
 
-        Err(GfxError::NotSupported(
-            "get_runtime_status: Could not find dGPU".to_string(),
-        ))
+        Err(GfxError::NotSupported("get_runtime_status: Could not find dGPU".to_string()))
     }
 
     pub fn set_runtime_pm(&self, pm: RuntimePowerManagement) -> Result<(), GfxError> {
@@ -639,10 +600,7 @@ impl DiscreetGpu {
             warn!("set_runtime_pm: Did not have dGPU handle");
             return Ok(());
         }
-        if !matches!(
-            self.vendor,
-            GfxVendor::Unknown | GfxVendor::AsusDgpuDisabled
-        ) {
+        if !matches!(self.vendor, GfxVendor::Unknown | GfxVendor::AsusDgpuDisabled) {
             for dev in self.devices.iter() {
                 dev.set_runtime_pm(pm)?;
                 info!("set_runtime_pm: Set PM on {:?} to {pm:?}", dev.dev_path());
@@ -653,9 +611,7 @@ impl DiscreetGpu {
             info!("set_runtime_pm: ASUS dgpu_disable set, ignoring");
             return Ok(());
         }
-        Err(GfxError::NotSupported(
-            "set_runtime_pm: Could not find dGPU".to_string(),
-        ))
+        Err(GfxError::NotSupported("set_runtime_pm: Could not find dGPU".to_string()))
     }
 
     pub fn set_hotplug(&self, state: HotplugState) -> Result<(), GfxError> {
@@ -679,9 +635,7 @@ impl DiscreetGpu {
         if self.vendor == GfxVendor::AsusDgpuDisabled {
             return Ok(());
         }
-        Err(GfxError::NotSupported(
-            "unbind: Could not find dGPU".to_string(),
-        ))
+        Err(GfxError::NotSupported("unbind: Could not find dGPU".to_string()))
     }
 
     pub fn remove(&self) -> Result<(), GfxError> {
@@ -692,9 +646,7 @@ impl DiscreetGpu {
             }
             return Ok(());
         }
-        Err(GfxError::NotSupported(
-            "remove: Could not find dGPU".to_string(),
-        ))
+        Err(GfxError::NotSupported("remove: Could not find dGPU".to_string()))
     }
 
     pub fn unbind_remove(&self) -> Result<(), GfxError> {
@@ -703,11 +655,7 @@ impl DiscreetGpu {
     }
 
     pub fn do_driver_action(&self, action: DriverAction) -> Result<(), GfxError> {
-        debug!(
-            "do_driver_action: action = {}, {:?}",
-            <&str>::from(action),
-            self.devices
-        );
+        debug!("do_driver_action: action = {}, {:?}", <&str>::from(action), self.devices);
         if self.is_nvidia() {
             for driver in NVIDIA_DRIVERS.iter() {
                 do_driver_action(driver, action)?;

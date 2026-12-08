@@ -1,20 +1,13 @@
 use futures_util::lock::Mutex;
 use log::{debug, info, warn};
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    sync::Arc,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use crate::{
-    actions::{StagedAction, UserActionRequired},
-    pci_device::HotplugType,
-};
-use crate::{
-    error::GfxError,
-    pci_device::{DiscreetGpu, GfxVendor, RuntimePowerManagement},
-    special_asus::{asus_dgpu_disable_exists, asus_egpu_enable_exists},
-    *,
-};
+use crate::actions::{StagedAction, UserActionRequired};
+use crate::error::GfxError;
+use crate::pci_device::{DiscreetGpu, GfxVendor, HotplugType, RuntimePowerManagement};
+use crate::special_asus::{asus_dgpu_disable_exists, asus_egpu_enable_exists};
+use crate::*;
 
 use super::config::GfxConfig;
 
@@ -133,22 +126,17 @@ impl CtrlGraphics {
     }
 
     /// Perform boot tasks required to set last saved mode
-    async fn do_boot_tasks(
-        mut mode: GfxMode,
-        config: &mut GfxConfig,
-        device: &mut DiscreetGpu,
-    ) -> Result<(), GfxError> {
+    async fn do_boot_tasks(mut mode: GfxMode, config: &mut GfxConfig, device: &mut DiscreetGpu) -> Result<(), GfxError> {
         debug!(
             "do_mode_setup_tasks(mode:{mode:?}, vfio_enable:{}, asus_use_dgpu_disable: {:?})",
             config.vfio_enable, config.hotplug_type
         );
         // Absolutely must check the ASUS dgpu_disable and gpu mux sanity on boot
-        if let Ok(checked_mode) =
-            asus_boot_safety_check(mode, config.hotplug_type == HotplugType::Asus)
-                .await
-                .map_err(|e| {
-                    error!("asus_boot_safety_check errored: {e}");
-                })
+        if let Ok(checked_mode) = asus_boot_safety_check(mode, config.hotplug_type == HotplugType::Asus)
+            .await
+            .map_err(|e| {
+                error!("asus_boot_safety_check errored: {e}");
+            })
         {
             config.mode = checked_mode;
             mode = checked_mode;
@@ -240,15 +228,12 @@ impl CtrlGraphics {
                         config.write();
                     } else {
                         let from = config.mode;
-                        let actions =
-                            StagedAction::action_list_for_switch(&config, vendor, mode, from);
+                        let actions = StagedAction::action_list_for_switch(&config, vendor, mode, from);
                         if let actions::Action::StagedActions(actions) = actions {
                             for action in actions {
                                 debug!("Doing action: {action:?}");
                                 let mut dgpu = dgpu.lock().await;
-                                if let Err(e) =
-                                    action.perform(mode, &mut dgpu, loop_exit.clone()).await
-                                {
+                                if let Err(e) = action.perform(mode, &mut dgpu, loop_exit.clone()).await {
                                     error!("Action thread errored fallback failed: {e}");
                                     return;
                                 }

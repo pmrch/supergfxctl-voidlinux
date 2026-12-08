@@ -1,16 +1,12 @@
 use log::{debug, error, info, warn};
-use std::{
-    fs::OpenOptions,
-    io::{Read, Write},
-    path::Path,
-    time::Duration,
-};
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
 use tokio::time::sleep;
 
-use crate::{
-    error::GfxError,
-    pci_device::{rescan_pci_bus, GfxMode},
-};
+use crate::error::GfxError;
+use crate::pci_device::{rescan_pci_bus, GfxMode};
 
 const ASUS_DGPU_DISABLE_PATH: &str = "/sys/devices/platform/asus-nb-wmi/dgpu_disable";
 const ASUS_EGPU_ENABLE_PATH: &str = "/sys/devices/platform/asus-nb-wmi/egpu_enable";
@@ -82,9 +78,7 @@ pub fn asus_gpu_mux_mode() -> Result<AsusGpuMuxMode, GfxError> {
         .map_err(|err| GfxError::Path(path.into(), err))?;
 
     let mut data = Vec::new();
-    let res = file
-        .read_to_end(&mut data)
-        .map_err(|err| GfxError::Read(path.into(), err))?;
+    let res = file.read_to_end(&mut data).map_err(|err| GfxError::Read(path.into(), err))?;
     if res == 0 {
         return Err(GfxError::Read(
             "Failed to read gpu_mux_mode".to_owned(),
@@ -222,18 +216,12 @@ fn asus_gpu_toggle(status: bool, path: &str) -> Result<(), GfxError> {
 ///
 /// The returned mode may be different to the requested mode depending on the bios settings active,
 /// the differing value *must* be used.
-pub async fn asus_boot_safety_check(
-    mode: GfxMode,
-    asus_use_dgpu_disable: bool,
-) -> Result<GfxMode, GfxError> {
+pub async fn asus_boot_safety_check(mode: GfxMode, asus_use_dgpu_disable: bool) -> Result<GfxMode, GfxError> {
     debug!("asus_reload: asus_use_dgpu_disable: {asus_use_dgpu_disable}");
     // This is a bit of a crap cycle to ensure that dgpu_disable is there before setting it.
     if asus_use_dgpu_disable && !asus_dgpu_disable_exists() {
         if !create_asus_modules_load_conf()? {
-            warn!(
-                "asus_boot_safety_check: Reboot required due to {} creation",
-                ASUS_MODULES_LOAD_PATH
-            );
+            warn!("asus_boot_safety_check: Reboot required due to {} creation", ASUS_MODULES_LOAD_PATH);
             // let mut cmd = Command::new("reboot");
             // cmd.spawn()?;
         }

@@ -1,5 +1,5 @@
-use std::fmt;
-use std::{error, path::PathBuf};
+use std::path::PathBuf;
+use std::{error, fmt};
 
 use crate::actions::StagedAction;
 
@@ -9,7 +9,7 @@ pub enum GfxError {
     ParseMode,
     DgpuNotFound,
     Udev(String, std::io::Error),
-    SystemdUnitAction(String),
+    RunitServiceAction(String),
     SystemdUnitWaitTimeout(String),
     AsusGpuMuxModeDiscreet,
     VfioBuiltin,
@@ -40,29 +40,16 @@ impl fmt::Display for GfxError {
         match self {
             GfxError::ParseVendor => write!(f, "Could not parse vendor name"),
             GfxError::ParseMode => write!(f, "Could not parse mode name"),
-            GfxError::DgpuNotFound => write!(
-                f,
-                "Didn't find dgpu. If this is an ASUS ROG/TUF laptop this is okay"
-            ),
+            GfxError::DgpuNotFound => write!(f, "Didn't find dgpu. If this is an ASUS ROG/TUF laptop this is okay"),
             GfxError::Udev(msg, err) => write!(f, "udev: {msg}: {err}"),
-            GfxError::SystemdUnitAction(action) => {
+            GfxError::RunitServiceAction(action) => {
                 write!(f, "systemd unit action {} failed", action)
             }
             GfxError::SystemdUnitWaitTimeout(state) => {
-                write!(
-                    f,
-                    "Timed out waiting for systemd unit change {} state",
-                    state
-                )
+                write!(f, "Timed out waiting for systemd unit change {} state", state)
             }
-            GfxError::AsusGpuMuxModeDiscreet => write!(
-                f,
-                "Can not switch gfx modes when discreet/G-Sync mode is active"
-            ),
-            GfxError::VfioBuiltin => write!(
-                f,
-                "Can not switch to vfio mode if the modules are built in to kernel"
-            ),
+            GfxError::AsusGpuMuxModeDiscreet => write!(f, "Can not switch gfx modes when discreet/G-Sync mode is active"),
+            GfxError::VfioBuiltin => write!(f, "Can not switch to vfio mode if the modules are built in to kernel"),
             GfxError::VfioDisabled => {
                 write!(f, "Can not switch to vfio mode if disabled in config file")
             }

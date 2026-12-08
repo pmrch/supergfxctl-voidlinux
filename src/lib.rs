@@ -1,15 +1,15 @@
-use std::{
-    fs::OpenOptions,
-    io::Read,
-    path::{Path, PathBuf},
-    process::Command,
-    str::FromStr,
-};
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::str::FromStr;
 
 use log::{debug, error, info, warn};
 use pci_device::GfxVendor;
 
-use crate::{error::GfxError, pci_device::GfxMode, special_asus::*};
+use crate::error::GfxError;
+use crate::pci_device::GfxMode;
+use crate::special_asus::*;
 
 /// The configuration for graphics. This should be saved and loaded on boot.
 pub mod config;
@@ -30,8 +30,8 @@ pub mod zbus_proxy;
 /// System interface helpers.
 pub mod pci_device;
 
-/// Systemd helpers
-pub mod systemd;
+/// Systemd replacement, Void linux's default service manager
+pub mod runit;
 
 /// The actual actions that supergfx uses for each step
 pub mod actions;
@@ -54,18 +54,9 @@ pub const KERNEL_CMDLINE: &str = "/proc/cmdline";
 
 const SLOTS: &str = "/sys/bus/pci/slots";
 
-const NOUVEAU_DRIVERS: [&str; 1] = ["nouveau"];
-
 const NVIDIA_DRIVERS: [&str; 5] = ["nvidia_drm", "nvidia_modeset", "nvidia_uvm", "nvidia", "nvidia_wmi_ec_backlight"];
 
-const VFIO_DRIVERS: [&str; 6] = [
-    "vfio_pci",
-    "vfio_pci_core",
-    "vfio_iommu_type1",
-    "vfio_virqfd",
-    "vfio_mdev",
-    "vfio",
-];
+const VFIO_DRIVERS: [&str; 6] = ["vfio_pci", "vfio_pci_core", "vfio_iommu_type1", "vfio_virqfd", "vfio_mdev", "vfio"];
 
 const DISPLAY_MANAGER: &str = "display-manager.service";
 
@@ -132,27 +123,15 @@ fn do_driver_action(driver: &str, action: DriverAction) -> Result<(), GfxError> 
     const MAX_TRIES: i32 = 6;
     loop {
         if count > MAX_TRIES {
-            let msg = format!(
-                "{} {} failed for unknown reason",
-                <&str>::from(action),
-                driver
-            );
+            let msg = format!("{} {} failed for unknown reason", <&str>::from(action), driver);
             error!("{}", msg);
             break; //Err(GfxError::Modprobe(msg));
         }
 
-        let output = cmd
-            .output()
-            .map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
+        let output = cmd.output().map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
         if !output.status.success() {
-            if output
-                .stderr
-                .ends_with("is not currently loaded\n".as_bytes())
-            {
-                debug!(
-                    "Driver {driver} was not loaded, skipping {}",
-                    <&str>::from(action)
-                );
+            if output.stderr.ends_with("is not currently loaded\n".as_bytes()) {
+                debug!("Driver {driver} was not loaded, skipping {}", <&str>::from(action));
                 break;
             }
             if output.stderr.ends_with("is builtin.\n".as_bytes()) {
@@ -165,12 +144,13 @@ fn do_driver_action(driver: &str, action: DriverAction) -> Result<(), GfxError> 
                     driver,
                     String::from_utf8_lossy(&output.stderr)
                 );
-                warn!("It may be safe to ignore the above error, run `lsmod |grep {}` to confirm modules loaded", driver);
+                warn!(
+                    "It may be safe to ignore the above error, run `lsmod |grep {}` to confirm modules loaded",
+                    driver
+                );
                 break;
             }
-            if String::from_utf8_lossy(&output.stderr)
-                .contains(&format!("Module {} not found", driver))
-            {
+            if String::from_utf8_lossy(&output.stderr).contains(&format!("Module {} not found", driver)) {
                 return Err(GfxError::MissingModule(driver.into()));
             }
             if count >= MAX_TRIES {
@@ -244,9 +224,7 @@ pub fn kill_nvidia_lsof() -> Result<(), GfxError> {
     let mut cmd = Command::new("lsof");
     cmd.arg("/dev/nvidia0");
 
-    let output = cmd
-        .output()
-        .map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
+    let output = cmd.output().map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
 
     let st = String::from_utf8_lossy(&output.stdout);
 
@@ -259,9 +237,7 @@ pub fn kill_nvidia_lsof() -> Result<(), GfxError> {
                     let mut cmd = Command::new("kill");
                     cmd.arg("-9");
                     cmd.arg(format!("{pid}"));
-                    let status = cmd
-                        .status()
-                        .map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
+                    let status = cmd.status().map_err(|err| GfxError::Command(format!("{:?}", cmd), err))?;
                     if !status.success() {
                         warn!("Killing pid {pid} failed");
                     }

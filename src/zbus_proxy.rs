@@ -23,10 +23,8 @@
 
 use zbus::proxy;
 
-use crate::{
-    actions::UserActionRequired,
-    pci_device::{GfxMode, GfxPower},
-};
+use crate::actions::UserActionRequired;
+use crate::pci_device::{GfxMode, GfxPower};
 
 #[proxy(
     interface = "org.supergfxctl.Daemon",
@@ -55,10 +53,7 @@ pub trait Daemon {
     /// always_reboot: bool,
     /// no_logind: bool,
     /// logout_timeout_s: u64,
-    fn set_config(
-        &self,
-        config: &(u32, bool, bool, bool, bool, bool, u64, bool),
-    ) -> zbus::Result<()>;
+    fn set_config(&self, config: &(u32, bool, bool, bool, bool, bool, u64, bool)) -> zbus::Result<()>;
 
     /// Get the current power status
     fn power(&self) -> zbus::Result<GfxPower>;

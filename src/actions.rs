@@ -1,33 +1,23 @@
-use std::{
-    fmt::Display,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::{Duration, Instant},
-};
+use std::fmt::Display;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use log::{debug, info, warn};
-use logind_zbus::{
-    manager::{ManagerProxy, SessionInfo},
-    session::{SessionClass, SessionProxy, SessionState, SessionType},
-};
+use logind_zbus::manager::{ManagerProxy, SessionInfo};
+use logind_zbus::session::{SessionClass, SessionProxy, SessionState, SessionType};
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 use zbus::zvariant::Type;
 use zbus::Connection;
 
+use crate::config::{check_vulkan_icd, create_modprobe_conf, GfxConfig};
+use crate::error::GfxError;
+use crate::pci_device::{rescan_pci_bus, DiscreetGpu, GfxMode, GfxVendor, HotplugState, HotplugType};
+use crate::runit::{do_runit_service_action, wait_runit_service_state, RunitServiceAction, RunitServiceState};
+use crate::special_asus::{asus_dgpu_set_disabled, asus_egpu_set_enabled, asus_gpu_mux_set_igpu};
 use crate::{
-    config::{check_vulkan_icd, create_modprobe_conf, GfxConfig},
-    do_driver_action,
-    error::GfxError,
-    kill_nvidia_lsof,
-    pci_device::{rescan_pci_bus, DiscreetGpu, GfxMode, GfxVendor, HotplugState, HotplugType},
-    special_asus::{asus_dgpu_set_disabled, asus_egpu_set_enabled, asus_gpu_mux_set_igpu},
-    systemd::{
-        do_systemd_unit_action, wait_systemd_unit_state, SystemdUnitAction, SystemdUnitState,
-    },
-    toggle_nvidia_persistenced, toggle_nvidia_powerd, DriverAction, DISPLAY_MANAGER, VFIO_DRIVERS,
+    do_driver_action, kill_nvidia_lsof, toggle_nvidia_persistenced, toggle_nvidia_powerd, DriverAction, DISPLAY_MANAGER, VFIO_DRIVERS,
 };
 
 pub enum Action {
@@ -59,23 +49,15 @@ impl UserActionRequired {
             GfxMode::Integrated => match current_mode {
                 GfxMode::Hybrid | GfxMode::AsusEgpu => Self::Logout,
                 GfxMode::AsusMuxDgpu => Self::Reboot,
-                GfxMode::Vfio | GfxMode::NvidiaNoModeset | GfxMode::Integrated | GfxMode::None => {
-                    Self::Nothing
-                }
+                GfxMode::Vfio | GfxMode::NvidiaNoModeset | GfxMode::Integrated | GfxMode::None => Self::Nothing,
             },
             GfxMode::NvidiaNoModeset => match current_mode {
-                GfxMode::Integrated
-                | GfxMode::NvidiaNoModeset
-                | GfxMode::Vfio
-                | GfxMode::Hybrid
-                | GfxMode::None => Self::Nothing,
+                GfxMode::Integrated | GfxMode::NvidiaNoModeset | GfxMode::Vfio | GfxMode::Hybrid | GfxMode::None => Self::Nothing,
                 GfxMode::AsusEgpu => Self::Logout,
                 GfxMode::AsusMuxDgpu => Self::Reboot,
             },
             GfxMode::Vfio => match current_mode {
-                GfxMode::Integrated | GfxMode::Vfio | GfxMode::NvidiaNoModeset | GfxMode::None => {
-                    Self::Nothing
-                }
+                GfxMode::Integrated | GfxMode::Vfio | GfxMode::NvidiaNoModeset | GfxMode::None => Self::Nothing,
                 GfxMode::AsusEgpu | GfxMode::Hybrid => Self::Logout,
                 GfxMode::AsusMuxDgpu => Self::Reboot,
             },
@@ -86,11 +68,7 @@ impl UserActionRequired {
                 GfxMode::AsusMuxDgpu => Self::Reboot,
             },
             GfxMode::AsusMuxDgpu => match current_mode {
-                GfxMode::Hybrid
-                | GfxMode::Integrated
-                | GfxMode::NvidiaNoModeset
-                | GfxMode::Vfio
-                | GfxMode::AsusEgpu => Self::Reboot,
+                GfxMode::Hybrid | GfxMode::Integrated | GfxMode::NvidiaNoModeset | GfxMode::Vfio | GfxMode::AsusEgpu => Self::Reboot,
                 GfxMode::None | GfxMode::AsusMuxDgpu => Self::Nothing,
             },
             GfxMode::None => Self::Nothing,
@@ -118,9 +96,7 @@ impl From<UserActionRequired> for &str {
             UserActionRequired::Reboot => "Reboot required to complete mode change",
             UserActionRequired::SwitchToIntegrated => "You must switch to Integrated first",
             UserActionRequired::Nothing => "No action required",
-            UserActionRequired::AsusEgpuDisable => {
-                "The mode must be switched to Integrated or Hybrid first"
-            }
+            UserActionRequired::AsusEgpuDisable => "The mode must be switched to Integrated or Hybrid first",
         }
     }
 }
@@ -197,11 +173,7 @@ pub enum StagedAction {
 
 impl StagedAction {
     /// Generate a series of initial mode steps, these are specific to booting the system only, not changing modes
-    pub fn action_list_for_boot(
-        config: &GfxConfig,
-        vendor: GfxVendor,
-        mode: GfxMode,
-    ) -> Vec<StagedAction> {
+    pub fn action_list_for_boot(config: &GfxConfig, vendor: GfxVendor, mode: GfxMode) -> Vec<StagedAction> {
         let kill_gpu_use = if vendor == GfxVendor::Nvidia {
             Self::KillNvidia
         } else {
@@ -295,12 +267,7 @@ impl StagedAction {
     /// Generate a well defined list of specific actions required for the mode switch.
     //
     // There might be some redundancy in this list but it is preferred so as to force checking of all conditions for from/to combos
-    pub fn action_list_for_switch(
-        config: &GfxConfig,
-        vendor: GfxVendor,
-        from: GfxMode,
-        to: GfxMode,
-    ) -> Action {
+    pub fn action_list_for_switch(config: &GfxConfig, vendor: GfxVendor, from: GfxMode, to: GfxMode) -> Action {
         let mut wait_logout = Self::NoLogind;
         let mut stop_display = Self::NoLogind;
         let mut start_display = Self::NoLogind;
@@ -380,9 +347,7 @@ impl StagedAction {
                     enable_nvidia_powerd,
                     Self::AsusMuxDgpu,
                 ]),
-                GfxMode::Hybrid | GfxMode::NvidiaNoModeset | GfxMode::None => {
-                    Action::UserAction(UserActionRequired::Nothing)
-                }
+                GfxMode::Hybrid | GfxMode::NvidiaNoModeset | GfxMode::None => Action::UserAction(UserActionRequired::Nothing),
             },
             GfxMode::Integrated => match to {
                 GfxMode::Hybrid => Action::StagedActions(vec![
@@ -437,9 +402,7 @@ impl StagedAction {
                     enable_nvidia_powerd,
                     Self::AsusMuxDgpu,
                 ]),
-                GfxMode::Integrated | GfxMode::None => {
-                    Action::UserAction(UserActionRequired::Nothing)
-                }
+                GfxMode::Integrated | GfxMode::None => Action::UserAction(UserActionRequired::Nothing),
             },
             GfxMode::NvidiaNoModeset => match to {
                 GfxMode::Hybrid => Action::UserAction(UserActionRequired::Nothing),
@@ -468,9 +431,7 @@ impl StagedAction {
                     enable_nvidia_powerd,
                     Self::AsusMuxDgpu,
                 ]),
-                GfxMode::NvidiaNoModeset | GfxMode::None => {
-                    Action::UserAction(UserActionRequired::Nothing)
-                }
+                GfxMode::NvidiaNoModeset | GfxMode::None => Action::UserAction(UserActionRequired::Nothing),
             },
             GfxMode::Vfio => match to {
                 GfxMode::Hybrid | GfxMode::NvidiaNoModeset => Action::StagedActions(vec![
@@ -481,11 +442,7 @@ impl StagedAction {
                     Self::RescanPci,
                     Self::LoadGpuDrivers,
                 ]),
-                GfxMode::Integrated => Action::StagedActions(vec![
-                    kill_gpu_use,
-                    Self::UnloadVfioDrivers,
-                    Self::UnbindRemoveGpu,
-                ]),
+                GfxMode::Integrated => Action::StagedActions(vec![kill_gpu_use, Self::UnloadVfioDrivers, Self::UnbindRemoveGpu]),
                 GfxMode::AsusEgpu => Action::StagedActions(vec![
                     wait_logout,
                     stop_display,
@@ -538,7 +495,7 @@ impl StagedAction {
                     Self::WriteModprobeConf,
                     Self::AsusEgpuDisable,
                     Self::UnloadGpuDrivers,
-                    Self::UnbindRemoveGpu, // egpu disable also enable dgpu, which can reload the drivers
+                    Self::UnbindRemoveGpu,   // egpu disable also enable dgpu, which can reload the drivers
                     Self::WriteModprobeConf, // TODO: called twice? (why?)
                     Self::CheckVulkanIcd,
                     hotplug_rm_type, // also need to ensure dgpu is off
@@ -546,9 +503,7 @@ impl StagedAction {
                 ]),
                 GfxMode::Vfio => Action::UserAction(UserActionRequired::SwitchToIntegrated),
                 GfxMode::AsusMuxDgpu => Action::UserAction(UserActionRequired::AsusEgpuDisable),
-                GfxMode::AsusEgpu | GfxMode::NvidiaNoModeset | GfxMode::None => {
-                    Action::UserAction(UserActionRequired::Nothing)
-                }
+                GfxMode::AsusEgpu | GfxMode::NvidiaNoModeset | GfxMode::None => Action::UserAction(UserActionRequired::Nothing),
             },
             // The mux change *ALWAYS* requires a reboot, so only switch to/from mux and hybrid
             GfxMode::AsusMuxDgpu => match to {
@@ -560,21 +515,14 @@ impl StagedAction {
     }
 
     /// Do the work required by the action
-    pub async fn perform(
-        &self,
-        changing_to: GfxMode,
-        device: &mut DiscreetGpu,
-        loop_exit: Arc<AtomicBool>,
-    ) -> Result<(), GfxError> {
+    pub async fn perform(&self, changing_to: GfxMode, device: &mut DiscreetGpu, loop_exit: Arc<AtomicBool>) -> Result<(), GfxError> {
         match self {
             StagedAction::WaitLogout => wait_logout(loop_exit).await,
             StagedAction::StopDisplayManager => {
-                do_systemd_unit_action(SystemdUnitAction::Stop, DISPLAY_MANAGER)?;
-                wait_systemd_unit_state(SystemdUnitState::Inactive, DISPLAY_MANAGER)
+                do_runit_service_action(RunitServiceAction::Stop, DISPLAY_MANAGER)?;
+                wait_runit_service_state(RunitServiceState::Inactive, DISPLAY_MANAGER)
             }
-            StagedAction::StartDisplayManager => {
-                do_systemd_unit_action(SystemdUnitAction::Start, DISPLAY_MANAGER)
-            }
+            StagedAction::StartDisplayManager => do_runit_service_action(RunitServiceAction::Start, DISPLAY_MANAGER),
             StagedAction::LoadGpuDrivers => device.do_driver_action(DriverAction::Load),
             StagedAction::UnloadGpuDrivers => device.do_driver_action(DriverAction::Remove),
             StagedAction::LoadVfioDrivers => do_driver_action("vfio-pci", DriverAction::Load),
@@ -606,9 +554,7 @@ impl StagedAction {
             StagedAction::AsusMuxDgpu => asus_gpu_mux_set_igpu(false),
             StagedAction::WriteModprobeConf => create_modprobe_conf(changing_to, device),
             StagedAction::CheckVulkanIcd => {
-                check_vulkan_icd(changing_to)
-                    .map_err(|e| warn!("Vulkan ICD failed: {e:?}"))
-                    .ok();
+                check_vulkan_icd(changing_to).map_err(|e| warn!("Vulkan ICD failed: {e:?}")).ok();
                 Ok(())
             }
             StagedAction::DevTreeManaged => Ok(()),
@@ -620,10 +566,7 @@ impl StagedAction {
 }
 
 /// Check if the user has any graphical uiser sessions that are active or online
-async fn graphical_user_sessions_exist(
-    connection: &Connection,
-    sessions: &[SessionInfo],
-) -> Result<bool, GfxError> {
+async fn graphical_user_sessions_exist(connection: &Connection, sessions: &[SessionInfo]) -> Result<bool, GfxError> {
     for session in sessions {
         // should ignore error such as:
         // Zbus error: org.freedesktop.DBus.Error.UnknownObject: Unknown object '/org/freedesktop/login1/session/c2'
@@ -649,9 +592,7 @@ async fn graphical_user_sessions_exist(
                                     e
                                 }) {
                                     match state {
-                                        SessionState::Online | SessionState::Active => {
-                                            return Ok(true)
-                                        }
+                                        SessionState::Online | SessionState::Active => return Ok(true),
                                         SessionState::Closing => {}
                                     }
                                 }
@@ -686,9 +627,7 @@ async fn wait_logout(loop_exit: Arc<AtomicBool>) -> Result<(), GfxError> {
         }
 
         // exit if 3 minutes pass
-        if logout_timeout_s != 0
-            && Instant::now().duration_since(start_time).as_secs() > logout_timeout_s
-        {
+        if logout_timeout_s != 0 && Instant::now().duration_since(start_time).as_secs() > logout_timeout_s {
             let detail = format!("Time ({} seconds) for logout exceeded", logout_timeout_s);
             warn!("mode_change_loop: {}", detail);
             return Err(GfxError::SystemdUnitWaitTimeout(detail));

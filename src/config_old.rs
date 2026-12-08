@@ -1,9 +1,7 @@
 use serde_derive::{Deserialize, Serialize};
 
-use crate::{
-    config::GfxConfig,
-    pci_device::{GfxMode, HotplugType},
-};
+use crate::config::GfxConfig;
+use crate::pci_device::{GfxMode, HotplugType};
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone, Deserialize, Serialize)]
 pub enum GfxMode300 {

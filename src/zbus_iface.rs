@@ -1,14 +1,13 @@
 use ::zbus::interface;
 use log::{error, info, warn};
-use zbus::{object_server::SignalEmitter, zvariant::ObjectPath};
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::ObjectPath;
 
-use crate::{
-    actions::UserActionRequired,
-    config::GfxConfigDbus,
-    pci_device::{GfxMode, GfxPower},
-    special_asus::{asus_gpu_mux_mode, AsusGpuMuxMode},
-    DBUS_IFACE_PATH, VERSION,
-};
+use crate::actions::UserActionRequired;
+use crate::config::GfxConfigDbus;
+use crate::pci_device::{GfxMode, GfxPower};
+use crate::special_asus::{asus_gpu_mux_mode, AsusGpuMuxMode};
+use crate::{DBUS_IFACE_PATH, VERSION};
 
 use super::controller::CtrlGraphics;
 
@@ -139,13 +138,9 @@ impl CtrlGraphics {
             zbus::fdo::Error::Failed(format!("GFX fail: {}", err))
         })?;
 
-        Self::notify_action(&ctxt, &msg)
-            .await
-            .unwrap_or_else(|err| warn!("{}", err));
+        Self::notify_action(&ctxt, &msg).await.unwrap_or_else(|err| warn!("{}", err));
 
-        Self::notify_gfx(&ctxt, &mode)
-            .await
-            .unwrap_or_else(|err| warn!("{}", err));
+        Self::notify_gfx(&ctxt, &mode).await.unwrap_or_else(|err| warn!("{}", err));
 
         Ok(msg)
     }
@@ -182,11 +177,7 @@ impl CtrlGraphics {
     /// always_reboot: bool,
     /// no_logind: bool,
     /// logout_timeout_s: u64,
-    async fn set_config(
-        &mut self,
-        #[zbus(signal_context)] ctxt: SignalEmitter<'_>,
-        config: GfxConfigDbus,
-    ) -> zbus::fdo::Result<()> {
+    async fn set_config(&mut self, #[zbus(signal_context)] ctxt: SignalEmitter<'_>, config: GfxConfigDbus) -> zbus::fdo::Result<()> {
         let do_mode_change;
         let mode;
 
@@ -220,11 +211,7 @@ impl CtrlGraphics {
     ///     Unknown,
     /// }
     #[zbus(signal)]
-    pub async fn notify_gfx_status(
-        signal_ctxt: &SignalEmitter<'_>,
-        status: &GfxPower,
-    ) -> zbus::Result<()> {
-    }
+    pub async fn notify_gfx_status(signal_ctxt: &SignalEmitter<'_>, status: &GfxPower) -> zbus::Result<()> {}
 
     /// Recieve a notification if the graphics mode changes and to which mode
     #[zbus(signal)]
@@ -232,11 +219,7 @@ impl CtrlGraphics {
 
     /// Recieve a notification on required action if mode changes
     #[zbus(signal)]
-    async fn notify_action(
-        signal_ctxt: &SignalEmitter<'_>,
-        action: &UserActionRequired,
-    ) -> zbus::Result<()> {
-    }
+    async fn notify_action(signal_ctxt: &SignalEmitter<'_>, action: &UserActionRequired) -> zbus::Result<()> {}
 }
 
 impl CtrlGraphics {
